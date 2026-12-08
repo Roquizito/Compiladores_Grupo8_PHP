@@ -1,0 +1,86 @@
+start: "<?php" comando* "?>"
+
+?comando: atribuicao
+        | entrada
+        | echo_cmd
+        | if_cmd
+        | while_cmd
+        | func_decl
+        | func_call_stmt
+        | return_cmd
+
+// 1. Declaração / Atribuição de variáveis
+atribuicao: VAR "=" expr ";"
+
+// 2. Entrada padrão: $x = readline();
+entrada: VAR "=" "readline" "(" ")" ";"
+
+// 3. Saída padrão: echo "Texto " . $x;
+echo_cmd: "echo" expr ("." expr)* ";"
+
+// 4. Condicional: if / elseif / else
+if_cmd: "if" "(" expr ")" bloco elseif_part* else_part?
+elseif_part: "elseif" "(" expr ")" bloco
+else_part: "else" bloco
+
+// 5. Repetição: while
+while_cmd: "while" "(" expr ")" bloco
+
+// 6. Funções e Retorno
+func_decl: "function" ID "(" params? ")" bloco
+params: VAR ("," VAR)*
+func_call_stmt: func_call ";"
+func_call: ID "(" args? ")"
+args: expr ("," expr)*
+return_cmd: "return" expr? ";"
+
+bloco: "{" comando* "}"
+
+// --- EXPRESSÕES (Ordem de Precedência: menor para maior) ---
+?expr: expr_ou
+
+?expr_ou: expr_e
+        | expr_ou OP_OU expr_e     -> op_binaria
+
+?expr_e: expr_nao
+       | expr_e OP_E expr_nao      -> op_binaria
+
+?expr_nao: OP_NAO expr_nao          -> op_nao
+         | expr_rel
+
+?expr_rel: expr_soma
+         | expr_rel OP_REL expr_soma -> op_binaria
+
+?expr_soma: expr_mult
+          | expr_soma OP_SOMA expr_mult -> op_binaria
+
+?expr_mult: atomo
+          | expr_mult OP_MULT atomo -> op_binaria
+
+?atomo: INT           -> lit_int
+      | FLOAT         -> lit_float
+      | STRING        -> lit_string
+      | BOOL          -> lit_bool
+      | VAR           -> var_ref
+      | func_call
+      | "(" expr ")"
+
+// --- TOKENS (Análise Léxica com prioridades definidas) ---
+OP_OU.2: "||" | "or"
+OP_E.2: "&&" | "and"
+OP_NAO: "!"
+OP_REL: "==" | "!=" | "<=" | ">=" | "<" | ">"
+OP_SOMA: "+" | "-"
+OP_MULT: "*" | "/"
+
+BOOL.2: "true" | "false"
+FLOAT: /\d+\.\d+/
+INT: /\d+/
+STRING: /"[^"]*"|'[^']*'/
+VAR: /\$[a-zA-Z_][a-zA-Z0-9_]*/
+ID: /[a-zA-Z_][a-zA-Z0-9_]*/
+
+COMMENT: /\/\/[^\n]*/ | /\/\*[\s\S]*?\*\//
+%import common.WS
+%ignore WS
+%ignore COMMENT
