@@ -135,6 +135,7 @@ inline double operator+(const PhpVar& a, const PhpVar& b) { return a.as_double()
 inline double operator-(const PhpVar& a, const PhpVar& b) { return a.as_double() - b.as_double(); }
 inline double operator*(const PhpVar& a, const PhpVar& b) { return a.as_double() * b.as_double(); }
 inline double operator/(const PhpVar& a, const PhpVar& b) { return a.as_double() / b.as_double(); }
+inline int operator%(const PhpVar& a, const PhpVar& b) { return a.as_int() % b.as_int(); }
 inline bool operator==(const PhpVar& a, const PhpVar& b) { return a.as_string() == b.as_string(); }
 inline bool operator!=(const PhpVar& a, const PhpVar& b) { return !(a == b); }
 inline bool operator<(const PhpVar& a, const PhpVar& b) { return a.as_double() < b.as_double(); }
@@ -142,11 +143,137 @@ inline bool operator<=(const PhpVar& a, const PhpVar& b) { return a.as_double() 
 inline bool operator>(const PhpVar& a, const PhpVar& b) { return a.as_double() > b.as_double(); }
 inline bool operator>=(const PhpVar& a, const PhpVar& b) { return a.as_double() >= b.as_double(); }
 
+// Sobrecargas mistas sem ambiguidade entre PhpVar e escalares aritméticos / strings
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator+(const PhpVar& a, T b) { return a.as_double() + static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator+(T a, const PhpVar& b) { return static_cast<double>(a) + b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator-(const PhpVar& a, T b) { return a.as_double() - static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator-(T a, const PhpVar& b) { return static_cast<double>(a) - b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator*(const PhpVar& a, T b) { return a.as_double() * static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator*(T a, const PhpVar& b) { return static_cast<double>(a) * b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator/(const PhpVar& a, T b) { return a.as_double() / static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline double operator/(T a, const PhpVar& b) { return static_cast<double>(a) / b.as_double(); }
+template <typename T>
+    requires (std::is_integral_v<T> && !std::is_same_v<T, bool>)
+inline int operator%(const PhpVar& a, T b) { return a.as_int() % static_cast<int>(b); }
+template <typename T>
+    requires (std::is_integral_v<T> && !std::is_same_v<T, bool>)
+inline int operator%(T a, const PhpVar& b) { return static_cast<int>(a) % b.as_int(); }
+
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator==(const PhpVar& a, T b) { return a.as_double() == static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator==(T a, const PhpVar& b) { return static_cast<double>(a) == b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator!=(const PhpVar& a, T b) { return !(a == b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator!=(T a, const PhpVar& b) { return !(a == b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator<(const PhpVar& a, T b) { return a.as_double() < static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator<(T a, const PhpVar& b) { return static_cast<double>(a) < b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator<=(const PhpVar& a, T b) { return a.as_double() <= static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator<=(T a, const PhpVar& b) { return static_cast<double>(a) <= b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator>(const PhpVar& a, T b) { return a.as_double() > static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator>(T a, const PhpVar& b) { return static_cast<double>(a) > b.as_double(); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator>=(const PhpVar& a, T b) { return a.as_double() >= static_cast<double>(b); }
+template <typename T>
+    requires (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+inline bool operator>=(T a, const PhpVar& b) { return static_cast<double>(a) >= b.as_double(); }
+
+inline bool operator==(const PhpVar& a, const std::string& b) { return a.as_string() == b; }
+inline bool operator==(const std::string& a, const PhpVar& b) { return a == b.as_string(); }
+inline bool operator!=(const PhpVar& a, const std::string& b) { return a.as_string() != b; }
+inline bool operator!=(const std::string& a, const PhpVar& b) { return a != b.as_string(); }
+inline bool operator==(const PhpVar& a, const char* b) { return a.as_string() == (b ? b : ""); }
+inline bool operator==(const char* a, const PhpVar& b) { return std::string(a ? a : "") == b.as_string(); }
+inline bool operator!=(const PhpVar& a, const char* b) { return !(a == b); }
+inline bool operator!=(const char* a, const PhpVar& b) { return !(a == b); }
+
+// Divisão PHP (sempre em ponto flutuante: 5 / 2 == 2.5)
+template <typename A, typename B>
+inline double div(const A& a, const B& b) {
+    return static_cast<double>(a) / static_cast<double>(b);
+}
+
 // Concatenação de strings PHP (operador '.')
 template <typename A, typename B>
 inline std::string concat(const A& a, const B& b) {
     return to_string(a) + to_string(b);
 }
+
+// ----------------------------------------------------------------------------
+// Array Associativo Ordenado (preserva ordem de inserção como arrays PHP)
+// ----------------------------------------------------------------------------
+template <typename K, typename V>
+class AssocArray {
+public:
+    using Entry = std::pair<K, V>;
+
+    AssocArray() = default;
+    AssocArray(std::initializer_list<Entry> init) {
+        for (const auto& kv : init) {
+            (*this)[kv.first] = kv.second;
+        }
+    }
+
+    V& operator[](const K& key) {
+        for (auto& kv : entries_) {
+            if (kv.first == key) return kv.second;
+        }
+        entries_.emplace_back(key, V{});
+        return entries_.back().second;
+    }
+
+    const V& operator[](const K& key) const {
+        for (const auto& kv : entries_) {
+            if (kv.first == key) return kv.second;
+        }
+        static const V empty{};
+        return empty;
+    }
+
+    std::size_t size() const { return entries_.size(); }
+    bool empty() const { return entries_.empty(); }
+    auto begin() { return entries_.begin(); }
+    auto end() { return entries_.end(); }
+    auto begin() const { return entries_.begin(); }
+    auto end() const { return entries_.end(); }
+
+private:
+    std::vector<Entry> entries_;
+};
 
 // ----------------------------------------------------------------------------
 // Corrotina / Generator<K, V> usando C++20 <coroutine> (co_yield)
@@ -276,6 +403,8 @@ inline std::string gettype(std::nullptr_t) { return "NULL"; }
 inline std::string gettype(const PhpVar& v) { return v.type_name(); }
 template <typename T>
 inline std::string gettype(const std::vector<T>&) { return "array"; }
+template <typename K, typename V>
+inline std::string gettype(const AssocArray<K, V>&) { return "array"; }
 
 inline double microtime(bool /*as_float*/ = true) {
     using namespace std::chrono;
@@ -300,6 +429,14 @@ inline bool is_numeric(const PhpVar& v) {
 template <typename T>
 inline bool in_array(const T& needle, const std::vector<T>& haystack) {
     return std::find(haystack.begin(), haystack.end(), needle) != haystack.end();
+}
+template <typename K, typename V>
+inline bool in_array(const V& needle, const AssocArray<K, V>& haystack) {
+    for (const auto& [k, v] : haystack) {
+        (void)k;
+        if (v == needle) return true;
+    }
+    return false;
 }
 
 inline int preg_match(const std::string& php_pattern, const std::string& subject) {
@@ -395,6 +532,14 @@ template <typename T>
 inline int count(const std::vector<T>& v) {
     return static_cast<int>(v.size());
 }
+template <typename K, typename V>
+inline int count(const AssocArray<K, V>& m) {
+    return static_cast<int>(m.size());
+}
+
+inline int abs(int v) { return std::abs(v); }
+inline double abs(double v) { return std::fabs(v); }
+inline double abs(const PhpVar& v) { return std::fabs(v.as_double()); }
 
 inline void php_assert(bool condition, const std::string& message = "Assertion failed") {
     if (!condition) {

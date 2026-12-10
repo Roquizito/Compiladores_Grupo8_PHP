@@ -85,6 +85,10 @@ class PhpType:
         if self.kind == "array":
             inner = self.elem.to_cpp() if self.elem and self.elem.kind != "unknown" else "php_rt::PhpVar"
             return f"std::vector<{inner}>"
+        if self.kind == "assoc_array":
+            kt = self.key.to_cpp() if self.key and self.key.kind != "unknown" else "std::string"
+            vt = self.elem.to_cpp() if self.elem and self.elem.kind != "unknown" else "php_rt::PhpVar"
+            return f"php_rt::AssocArray<{kt}, {vt}>"
         if self.kind == "object":
             assert self.class_name is not None
             if self.is_exception:
@@ -118,6 +122,10 @@ def make_array(elem: PhpType) -> PhpType:
     return PhpType("array", elem=elem)
 
 
+def make_assoc_array(key: PhpType, elem: PhpType) -> PhpType:
+    return PhpType("assoc_array", key=key, elem=elem)
+
+
 def make_object(class_name: str, is_exception: bool = False) -> PhpType:
     return PhpType("object", class_name=class_name, is_exception=is_exception)
 
@@ -144,6 +152,7 @@ class ScopeInfo:
     param_types: Dict[str, PhpType] = field(default_factory=dict)
     return_type: PhpType = T_VOID
     is_generator: bool = False
+    has_auto_yield_key: bool = False
     yield_key_type: PhpType = T_INT
     yield_val_type: PhpType = T_UNKNOWN
 
@@ -185,6 +194,36 @@ class SemanticInfo:
             return True
         ci = self.classes.get(name.lower())
         return ci.is_exception if ci else False
+
+    def find_method(self, class_name: str, method_name: str) -> Optional[MethodDecl]:
+        """Localiza a declaração de método (ou __construct) na classe ou em suas superclasses."""
+        cur: Optional[str] = self.resolve_class_name(class_name)
+        target = method_name.lower()
+        visited: Set[str] = set()
+        while cur and cur.lower() not in visited:
+            visited.add(cur.lower())
+            ci = self.classes.get(cur.lower())
+            if not ci:
+                break
+            for m in ci.decl.methods:
+                if m.name.lower() == target:
+                    return m
+            cur = ci.parent_canonical
+        return None
+
+    def find_prop_type(self, class_name: str, prop_name: str) -> PhpType:
+        """Localiza o tipo de uma propriedade na classe ou em suas superclasses."""
+        cur: Optional[str] = self.resolve_class_name(class_name)
+        visited: Set[str] = set()
+        while cur and cur.lower() not in visited:
+            visited.add(cur.lower())
+            ci = self.classes.get(cur.lower())
+            if not ci:
+                break
+            if prop_name in ci.prop_types:
+                return ci.prop_types[prop_name]
+            cur = ci.parent_canonical
+        return T_DYNAMIC
 
     def find_lca_class(self, class_names: List[str]) -> Optional[str]:
         """Calcula o Ancestral Comum Mínimo (LCA) na hierarquia de herança única."""
@@ -474,12 +513,12 @@ class SemanticAnalyzer:
             for idx, p in enumerate(fn.params):
                 pt = self._hint_to_type(p.type_hint)
                 if pt.kind == "array" and pt.elem == T_UNKNOWN:
-                    # Inferir tipo do elemento a partir dos call sites
+                    # Inferir tipo do elemento (ou array associativo) a partir dos call sites
                     for sample in call_samples:
-                        if idx < len(sample) and sample[idx].kind == "array" and sample[idx].elem != T_UNKNOWN:
+                        if idx < len(sample) and sample[idx].kind in ("array", "assoc_array") and sample[idx].elem != T_UNKNOWN:
                             pt = sample[idx]
                             break
-                    if pt.elem == T_UNKNOWN:
+                    if pt.kind == "array" and pt.elem == T_UNKNOWN:
                         pt = make_array(T_STRING)
                 elif pt == T_UNKNOWN:
                     if p.default is not None:
@@ -507,7 +546,9 @@ class SemanticAnalyzer:
                 ktype = T_INT
                 vtype = T_UNKNOWN
                 for y in yields:
-                    if y.key is not None:
+                    if y.key is None:
+                        scope.has_auto_yield_key = True
+                    else:
                         kt = self._infer_expr(y.key, scope, current_class=None)
                         if kt != T_UNKNOWN:
                             ktype = kt
@@ -766,9 +807,14 @@ class SemanticAnalyzer:
             self._analyze_stmt(stmt.body, scope, assigned, current_class, returns, record_calls)
         elif isinstance(stmt, ForeachStmt):
             it_type = self._infer_expr(stmt.iterable, scope, current_class, record_calls=record_calls)
-            elem_type = it_type.elem if it_type.kind == "array" and it_type.elem else T_DYNAMIC
+            if it_type.kind == "assoc_array":
+                key_type = it_type.key or T_STRING
+                elem_type = it_type.elem or T_DYNAMIC
+            else:
+                key_type = T_INT
+                elem_type = it_type.elem if it_type.kind == "array" and it_type.elem else T_DYNAMIC
             if stmt.key_var:
-                scope.var_types[stmt.key_var] = T_INT
+                scope.var_types[stmt.key_var] = key_type
             scope.var_types[stmt.value_var] = elem_type
             self._analyze_stmt(stmt.body, scope, assigned, current_class, returns, record_calls)
         elif isinstance(stmt, TryStmt):
@@ -860,21 +906,34 @@ class SemanticAnalyzer:
         if isinstance(expr, ArrayLit):
             if not expr.items:
                 return make_array(T_DYNAMIC)
+            has_keys = any(it.key is not None for it in expr.items)
             elem_types = [
                 self._infer_expr(it.value, scope, current_class, record_calls)
                 for it in expr.items
             ]
-            return make_array(self._merge_types(elem_types))
+            val_t = self._merge_types(elem_types)
+            if has_keys:
+                key_types = [
+                    self._infer_expr(it.key, scope, current_class, record_calls)
+                    if it.key is not None
+                    else T_INT
+                    for it in expr.items
+                ]
+                return make_assoc_array(self._merge_types(key_types), val_t)
+            return make_array(val_t)
         if isinstance(expr, NewExpr):
             canon = self.info.resolve_class_name(expr.class_name)
             return make_object(canon, is_exception=self.info.is_exception_class(expr.class_name))
         if isinstance(expr, PropAccess):
             if isinstance(expr.obj, VarRef) and expr.obj.name == "this" and current_class:
-                return current_class.prop_types.get(expr.prop, T_DYNAMIC)
+                return self.info.find_prop_type(current_class.decl.name, expr.prop)
+            obj_t = self._infer_expr(expr.obj, scope, current_class, record_calls)
+            if obj_t.kind == "object" and obj_t.class_name:
+                return self.info.find_prop_type(obj_t.class_name, expr.prop)
             return T_DYNAMIC
         if isinstance(expr, IndexAccess):
             tt = self._infer_expr(expr.target, scope, current_class, record_calls)
-            if tt.kind == "array" and tt.elem:
+            if tt.kind in ("array", "assoc_array") and tt.elem:
                 return tt.elem
             return T_DYNAMIC
         if isinstance(expr, MatchExpr):
@@ -956,6 +1015,8 @@ class SemanticAnalyzer:
                     if fn_t.kind == "callable" and fn_t.return_type:
                         return make_array(fn_t.return_type)
                     return arg_types[1]
+                if fkey == "abs" and arg_types:
+                    return T_INT if arg_types[0] == T_INT else T_FLOAT
                 if fkey in BUILTIN_RETURN_TYPES:
                     return BUILTIN_RETURN_TYPES[fkey]
                 if fkey in self.info.func_scopes:

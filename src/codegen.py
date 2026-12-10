@@ -88,6 +88,7 @@ BUILTIN_CPP_MAP: Dict[str, str] = {
     "strtolower": "php_rt::strtolower",
     "strlen": "php_rt::strlen",
     "count": "php_rt::count",
+    "abs": "php_rt::abs",
     "assert": "php_rt::php_assert",
     "var_dump": "php_rt::var_dump",
     "readline": "php_rt::readline",
@@ -128,6 +129,7 @@ class CppCodeGenerator:
         self.sem = sem
         self.embed_runtime = embed_runtime
         self._finally_counter = 0
+        self._switch_counter = 0
 
     def generate(self) -> str:
         sections: List[str] = []
@@ -355,6 +357,8 @@ class CppCodeGenerator:
         if template_params:
             lines.append(f"template <{', '.join(template_params)}>")
         lines.append(f"{ret_cpp} {fn.name}({', '.join(param_strs)}) {{")
+        if fscope.is_generator and fscope.has_auto_yield_key:
+            lines.append("    int __yield_auto_key = 0;")
 
         body_str = self._emit_stmt_list(
             fn.body.statements,
@@ -382,11 +386,202 @@ class CppCodeGenerator:
         current_class: Optional[ClassInfo],
     ) -> str:
         chunks: List[str] = []
-        for s in stmts:
+        pad = "    " * indent
+        for idx, s in enumerate(stmts):
+            if isinstance(
+                s,
+                (IfStmt, SwitchStmt, WhileStmt, DoWhileStmt, ForStmt, ForeachStmt, TryStmt),
+            ):
+                assigned_inside = self._collect_assigned_vars(s)
+                candidates = assigned_inside - declared
+                if candidates:
+                    used_after = self._collect_referenced_vars_stmts(stmts[idx + 1 :])
+                    if isinstance(s, DoWhileStmt):
+                        used_after |= self._collect_referenced_vars_expr(s.condition)
+                    for vname in sorted(candidates & used_after):
+                        vtype = scope.var_types.get(vname, T_FLOAT)
+                        if vtype.kind in ("any_callable", "generator"):
+                            continue
+                        declared.add(vname)
+                        if vname in boxed:
+                            chunks.append(
+                                f"{pad}auto {vname} = std::make_shared<{vtype.to_cpp()}>();"
+                            )
+                        else:
+                            chunks.append(f"{pad}{vtype.to_cpp()} {vname}{{}};")
             code = self._emit_stmt(s, scope, declared, boxed, indent, current_class)
             if code:
                 chunks.append(code)
         return "\n".join(chunks)
+
+    def _collect_assigned_vars(self, stmt: Stmt) -> Set[str]:
+        out: Set[str] = set()
+
+        def walk_expr(e: Optional[Expr]) -> None:
+            if e is None:
+                return
+            if isinstance(e, AssignExpr):
+                if isinstance(e.target, VarRef) and e.target.name != "this":
+                    out.add(e.target.name)
+                walk_expr(e.value)
+            elif isinstance(e, BinOp):
+                walk_expr(e.left)
+                walk_expr(e.right)
+            elif isinstance(e, (UnaryOp, IncDecExpr)):
+                walk_expr(e.operand)
+            elif isinstance(e, TernaryExpr):
+                walk_expr(e.condition)
+                walk_expr(e.then_expr)
+                walk_expr(e.else_expr)
+            elif isinstance(e, CallExpr):
+                walk_expr(e.callee)
+                for a in e.args:
+                    walk_expr(a.value)
+            elif isinstance(e, MethodCall):
+                walk_expr(e.obj)
+                for a in e.args:
+                    walk_expr(a.value)
+
+        def walk_stmts(sl: List[Stmt]) -> None:
+            for st in sl:
+                if isinstance(st, ExprStmt):
+                    walk_expr(st.expr)
+                elif isinstance(st, Block):
+                    walk_stmts(st.statements)
+                elif isinstance(st, IfStmt):
+                    walk_stmts(st.then_block.statements)
+                    for eb in st.elseif_branches:
+                        walk_stmts(eb.body.statements)
+                    if st.else_block:
+                        walk_stmts(st.else_block.statements)
+                elif isinstance(st, SwitchStmt):
+                    for sc in st.cases:
+                        walk_stmts(sc.statements)
+                elif isinstance(st, (WhileStmt, DoWhileStmt)):
+                    walk_stmts(st.body.statements)
+                elif isinstance(st, ForStmt):
+                    walk_expr(st.init)
+                    walk_stmts(st.body.statements)
+                elif isinstance(st, ForeachStmt):
+                    walk_stmts(st.body.statements)
+                elif isinstance(st, TryStmt):
+                    walk_stmts(st.try_block.statements)
+                    for c in st.catches:
+                        walk_stmts(c.body.statements)
+                    if st.finally_block:
+                        walk_stmts(st.finally_block.statements)
+
+        walk_stmts([stmt])
+        return out
+
+    def _collect_referenced_vars_expr(self, expr: Optional[Expr]) -> Set[str]:
+        out: Set[str] = set()
+
+        def walk(e: Optional[Expr]) -> None:
+            if e is None:
+                return
+            if isinstance(e, VarRef):
+                if e.name != "this":
+                    out.add(e.name)
+            elif isinstance(e, InterpolatedString):
+                for p in e.parts:
+                    walk(p)
+            elif isinstance(e, AssignExpr):
+                walk(e.target)
+                walk(e.value)
+            elif isinstance(e, BinOp):
+                walk(e.left)
+                walk(e.right)
+            elif isinstance(e, (UnaryOp, IncDecExpr)):
+                walk(e.operand)
+            elif isinstance(e, TernaryExpr):
+                walk(e.condition)
+                walk(e.then_expr)
+                walk(e.else_expr)
+            elif isinstance(e, CallExpr):
+                walk(e.callee)
+                for a in e.args:
+                    walk(a.value)
+            elif isinstance(e, MethodCall):
+                walk(e.obj)
+                for a in e.args:
+                    walk(a.value)
+            elif isinstance(e, PropAccess):
+                walk(e.obj)
+            elif isinstance(e, IndexAccess):
+                walk(e.target)
+                walk(e.index)
+            elif isinstance(e, ArrayLit):
+                for it in e.items:
+                    walk(it.key)
+                    walk(it.value)
+            elif isinstance(e, NewExpr):
+                for a in e.args:
+                    walk(a.value)
+            elif isinstance(e, MatchExpr):
+                walk(e.subject)
+                for arm in e.arms:
+                    if arm.conditions:
+                        for c in arm.conditions:
+                            walk(c)
+                    walk(arm.result)
+            elif isinstance(e, ArrowFunc):
+                walk(e.body)
+            elif isinstance(e, ClosureExpr):
+                for u in e.uses:
+                    out.add(u.name)
+
+        walk(expr)
+        return out
+
+    def _collect_referenced_vars_stmts(self, stmts: List[Stmt]) -> Set[str]:
+        out: Set[str] = set()
+        for st in stmts:
+            if isinstance(st, EchoStmt):
+                for ex in st.exprs:
+                    out |= self._collect_referenced_vars_expr(ex)
+            elif isinstance(st, ExprStmt):
+                out |= self._collect_referenced_vars_expr(st.expr)
+            elif isinstance(st, ReturnStmt):
+                out |= self._collect_referenced_vars_expr(st.value)
+            elif isinstance(st, YieldStmt):
+                out |= self._collect_referenced_vars_expr(st.key)
+                out |= self._collect_referenced_vars_expr(st.value)
+            elif isinstance(st, ThrowStmt):
+                out |= self._collect_referenced_vars_expr(st.expr)
+            elif isinstance(st, Block):
+                out |= self._collect_referenced_vars_stmts(st.statements)
+            elif isinstance(st, IfStmt):
+                out |= self._collect_referenced_vars_expr(st.condition)
+                out |= self._collect_referenced_vars_stmts(st.then_block.statements)
+                for eb in st.elseif_branches:
+                    out |= self._collect_referenced_vars_expr(eb.condition)
+                    out |= self._collect_referenced_vars_stmts(eb.body.statements)
+                if st.else_block:
+                    out |= self._collect_referenced_vars_stmts(st.else_block.statements)
+            elif isinstance(st, SwitchStmt):
+                out |= self._collect_referenced_vars_expr(st.subject)
+                for sc in st.cases:
+                    out |= self._collect_referenced_vars_expr(sc.value)
+                    out |= self._collect_referenced_vars_stmts(sc.statements)
+            elif isinstance(st, (WhileStmt, DoWhileStmt)):
+                out |= self._collect_referenced_vars_expr(st.condition)
+                out |= self._collect_referenced_vars_stmts(st.body.statements)
+            elif isinstance(st, ForStmt):
+                out |= self._collect_referenced_vars_expr(st.init)
+                out |= self._collect_referenced_vars_expr(st.condition)
+                out |= self._collect_referenced_vars_expr(st.update)
+                out |= self._collect_referenced_vars_stmts(st.body.statements)
+            elif isinstance(st, ForeachStmt):
+                out |= self._collect_referenced_vars_expr(st.iterable)
+                out |= self._collect_referenced_vars_stmts(st.body.statements)
+            elif isinstance(st, TryStmt):
+                out |= self._collect_referenced_vars_stmts(st.try_block.statements)
+                for c in st.catches:
+                    out |= self._collect_referenced_vars_stmts(c.body.statements)
+                if st.finally_block:
+                    out |= self._collect_referenced_vars_stmts(st.finally_block.statements)
+        return out
 
     def _emit_stmt(
         self,
@@ -481,7 +676,7 @@ class CppCodeGenerator:
             k_cpp = (
                 self._emit_expr(stmt.key, scope, boxed, current_class)
                 if stmt.key is not None
-                else "0"
+                else "__yield_auto_key++"
             )
             v_cpp = (
                 self._emit_expr(stmt.value, scope, boxed, current_class)
@@ -523,32 +718,34 @@ class CppCodeGenerator:
 
         if isinstance(stmt, SwitchStmt):
             subj = self._emit_expr(stmt.subject, scope, boxed, current_class)
-            lines = [f"{pad}switch ({subj}) {{"]
-            for sc in stmt.cases:
-                if sc.value is None:
-                    lines.append(f"{pad}    default:")
-                else:
-                    cval = self._emit_expr(sc.value, scope, boxed, current_class)
-                    lines.append(f"{pad}    case {cval}:")
-                cbody = self._emit_stmt_list(
-                    sc.statements, scope, set(declared), boxed, indent + 2, current_class
-                )
-                if cbody:
-                    lines.append(cbody)
-            lines.append(f"{pad}}}")
-            return "\n".join(lines)
+            if self._is_integral_switch(stmt, scope):
+                lines = [f"{pad}switch ({subj}) {{"]
+                for sc in stmt.cases:
+                    if sc.value is None:
+                        lines.append(f"{pad}    default:")
+                    else:
+                        cval = self._emit_expr(sc.value, scope, boxed, current_class)
+                        lines.append(f"{pad}    case {cval}:")
+                    cbody = self._emit_stmt_list(
+                        sc.statements, scope, set(declared), boxed, indent + 2, current_class
+                    )
+                    if cbody:
+                        lines.append(cbody)
+                lines.append(f"{pad}}}")
+                return "\n".join(lines)
+            return self._emit_non_integral_switch(stmt, subj, scope, declared, boxed, indent, current_class)
 
         if isinstance(stmt, WhileStmt):
             cond = self._emit_expr(stmt.condition, scope, boxed, current_class)
             body = self._emit_stmt_list(
-                stmt.body.statements, scope, declared, boxed, indent + 1, current_class
+                stmt.body.statements, scope, set(declared), boxed, indent + 1, current_class
             )
             return f"{pad}while ({cond}) {{\n{body}\n{pad}}}"
 
         if isinstance(stmt, DoWhileStmt):
             cond = self._emit_expr(stmt.condition, scope, boxed, current_class)
             body = self._emit_stmt_list(
-                stmt.body.statements, scope, declared, boxed, indent + 1, current_class
+                stmt.body.statements, scope, set(declared), boxed, indent + 1, current_class
             )
             return f"{pad}do {{\n{body}\n{pad}}} while ({cond});"
 
@@ -586,8 +783,20 @@ class CppCodeGenerator:
 
         if isinstance(stmt, ForeachStmt):
             it_cpp = self._emit_expr(stmt.iterable, scope, boxed, current_class)
+            is_assoc = self._is_assoc_iterable(stmt.iterable, scope)
             loop_decl = set(declared)
             loop_decl.add(stmt.value_var)
+            if is_assoc:
+                kvar = stmt.key_var if stmt.key_var else "__k"
+                if stmt.key_var:
+                    loop_decl.add(stmt.key_var)
+                body = self._emit_stmt_list(
+                    stmt.body.statements, scope, loop_decl, boxed, indent + 1, current_class
+                )
+                if not stmt.key_var:
+                    inner_pad = "    " * (indent + 1)
+                    body = f"{inner_pad}(void){kvar};\n{body}" if body else f"{inner_pad}(void){kvar};"
+                return f"{pad}for (const auto& [{kvar}, {stmt.value_var}] : {it_cpp}) {{\n{body}\n{pad}}}"
             if stmt.key_var:
                 loop_decl.add(stmt.key_var)
                 body = self._emit_stmt_list(
@@ -743,6 +952,10 @@ class CppCodeGenerator:
                 l = self._emit_expr(expr.left, scope, boxed, current_class)
                 r = self._emit_expr(expr.right, scope, boxed, current_class)
                 return f"php_rt::concat({l}, {r})"
+            if expr.op == "/":
+                l = self._emit_expr(expr.left, scope, boxed, current_class)
+                r = self._emit_expr(expr.right, scope, boxed, current_class)
+                return f"php_rt::div({l}, {r})"
             l = self._emit_expr(expr.left, scope, boxed, current_class)
             r = self._emit_expr(expr.right, scope, boxed, current_class)
             op_map = {
@@ -769,13 +982,37 @@ class CppCodeGenerator:
         if isinstance(expr, MethodCall):
             obj = self._emit_expr(expr.obj, scope, boxed, current_class)
             op = self._member_op(expr.obj, scope, current_class)
+            ordered_exprs = self._resolve_method_args(expr, scope, current_class)
             args_cpp = ", ".join(
-                self._emit_expr(a.value, scope, boxed, current_class) for a in expr.args
+                self._emit_expr(e, scope, boxed, current_class) for e in ordered_exprs
             )
             return f"{obj}{op}{expr.method}({args_cpp})"
         if isinstance(expr, CallExpr):
             return self._emit_call(expr, scope, boxed, current_class)
         if isinstance(expr, ArrayLit):
+            has_keys = any(it.key is not None for it in expr.items)
+            if has_keys:
+                key_t = (
+                    expected_type.key
+                    if expected_type and expected_type.kind == "assoc_array" and expected_type.key
+                    else self._infer_assoc_key_type(expr, scope)
+                )
+                elem_t = (
+                    expected_type.elem
+                    if expected_type and expected_type.kind == "assoc_array" and expected_type.elem
+                    else self._infer_array_elem_type(expr, scope)
+                )
+                pairs: List[str] = []
+                auto_k = 0
+                for it in expr.items:
+                    if it.key is not None:
+                        k_cpp = self._emit_expr(it.key, scope, boxed, current_class)
+                    else:
+                        k_cpp = str(auto_k)
+                        auto_k += 1
+                    v_cpp = self._emit_expr(it.value, scope, boxed, current_class)
+                    pairs.append(f"{{{k_cpp}, {v_cpp}}}")
+                return f"php_rt::AssocArray<{key_t.to_cpp()}, {elem_t.to_cpp()}>{{{', '.join(pairs)}}}"
             elem_t = (
                 expected_type.elem
                 if expected_type and expected_type.kind == "array" and expected_type.elem
@@ -789,8 +1026,13 @@ class CppCodeGenerator:
             return f"std::vector<{elem_t.to_cpp()}>{{{elems}}}"
         if isinstance(expr, NewExpr):
             cname = self.sem.resolve_class_name(expr.class_name)
+            ctor = self.sem.find_method(expr.class_name, "__construct")
+            if ctor is not None:
+                ordered_exprs = self.sem.resolve_call_args(ctor.params, expr.args)
+            else:
+                ordered_exprs = [a.value for a in expr.args]
             args_cpp = ", ".join(
-                self._emit_expr(a.value, scope, boxed, current_class) for a in expr.args
+                self._emit_expr(e, scope, boxed, current_class) for e in ordered_exprs
             )
             if self.sem.is_exception_class(expr.class_name):
                 return f"{cname}({args_cpp})"
@@ -802,6 +1044,123 @@ class CppCodeGenerator:
         if isinstance(expr, ClosureExpr):
             return self._emit_closure(expr, scope, boxed, current_class)
         return "0"
+
+    def _is_integral_switch(self, stmt: SwitchStmt, scope: ScopeInfo) -> bool:
+        for sc in stmt.cases:
+            if sc.value is not None and isinstance(sc.value, (StringLit, InterpolatedString, FloatLit)):
+                return False
+        subj = stmt.subject
+        if isinstance(subj, IntLit):
+            return True
+        if isinstance(subj, VarRef):
+            vt = scope.var_types.get(subj.name, T_UNKNOWN)
+            return vt == T_INT
+        if isinstance(subj, IdRef):
+            ct = self.sem.constants.get(subj.name, T_UNKNOWN)
+            return ct == T_INT
+        return False
+
+    def _emit_non_integral_switch(
+        self,
+        stmt: SwitchStmt,
+        subj_cpp: str,
+        scope: ScopeInfo,
+        declared: Set[str],
+        boxed: Set[str],
+        indent: int,
+        current_class: Optional[ClassInfo],
+    ) -> str:
+        pad = "    " * indent
+        self._switch_counter += 1
+        sw_var = f"__sw_{self._switch_counter}"
+        lines = [
+            f"{pad}do {{",
+            f"{pad}    const auto& {sw_var} = {subj_cpp};",
+        ]
+
+        # Agrupar casos vazios consecutivos (ex.: case "a": case "b": ...)
+        grouped: List[tuple[Optional[List[Expr]], List[Stmt]]] = []
+        pending_vals: List[Expr] = []
+        for sc in stmt.cases:
+            if sc.value is None:
+                if pending_vals:
+                    grouped.append((pending_vals, []))
+                    pending_vals = []
+                grouped.append((None, sc.statements))
+            elif not sc.statements:
+                pending_vals.append(sc.value)
+            else:
+                vals = pending_vals + [sc.value]
+                pending_vals = []
+                grouped.append((vals, sc.statements))
+        if pending_vals:
+            grouped.append((pending_vals, []))
+
+        first_branch = True
+        for vals, stmts_body in grouped:
+            body_cpp = self._emit_stmt_list(
+                stmts_body, scope, set(declared), boxed, indent + 2, current_class
+            )
+            if vals is None:
+                hdr = f"{pad}    else {{" if not first_branch else f"{pad}    {{"
+            else:
+                conds = " || ".join(
+                    f"({sw_var} == {self._emit_expr(v, scope, boxed, current_class)})"
+                    for v in vals
+                )
+                kw = "if" if first_branch else "else if"
+                hdr = f"{pad}    {kw} ({conds}) {{"
+                first_branch = False
+            lines.append(hdr)
+            if body_cpp:
+                lines.append(body_cpp)
+            lines.append(f"{pad}    }}")
+
+        lines.append(f"{pad}}} while (false);")
+        return "\n".join(lines)
+
+    def _is_assoc_iterable(self, iterable: Expr, scope: ScopeInfo) -> bool:
+        if isinstance(iterable, ArrayLit):
+            return any(it.key is not None for it in iterable.items)
+        if isinstance(iterable, VarRef):
+            vt = scope.var_types.get(iterable.name, T_UNKNOWN)
+            return vt.kind == "assoc_array"
+        return False
+
+    def _infer_assoc_key_type(self, arr: ArrayLit, scope: ScopeInfo) -> PhpType:
+        for it in arr.items:
+            if it.key is not None:
+                if isinstance(it.key, (StringLit, InterpolatedString)):
+                    return T_STRING
+                if isinstance(it.key, IntLit):
+                    return T_INT
+                if isinstance(it.key, VarRef):
+                    return scope.var_types.get(it.key.name, T_STRING)
+        return T_STRING
+
+    def _resolve_method_args(
+        self,
+        expr: MethodCall,
+        scope: ScopeInfo,
+        current_class: Optional[ClassInfo],
+    ) -> List[Expr]:
+        if not any(a.name is not None for a in expr.args):
+            return [a.value for a in expr.args]
+        cname: Optional[str] = None
+        if isinstance(expr.obj, VarRef):
+            if expr.obj.name == "this" and current_class:
+                cname = current_class.decl.name
+            else:
+                vt = scope.var_types.get(expr.obj.name, T_UNKNOWN)
+                if vt.kind == "object":
+                    cname = vt.class_name
+        elif isinstance(expr.obj, NewExpr):
+            cname = expr.obj.class_name
+        if cname:
+            meth = self.sem.find_method(cname, expr.method)
+            if meth is not None:
+                return self.sem.resolve_call_args(meth.params, expr.args)
+        return [a.value for a in expr.args]
 
     def _member_op(
         self, obj: Expr, scope: ScopeInfo, current_class: Optional[ClassInfo]
