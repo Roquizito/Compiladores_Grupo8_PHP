@@ -55,7 +55,7 @@ flowchart LR
 | `src/parser.py` | Frontend léxico/sintático: tokenização completa (`--tokens`), parsing LALR(1), decodificação de strings com escapes/interpolação `{$expr}` e construção/impressão da AST (`--ast`). |
 | `src/semantic.py` | Tabela de símbolos por escopo, resolução *case-insensitive* de subprogramas, detecção de retipagem dinâmica (`PhpVar`), *hoisting* de globais, análise de escape para *closures*, reordenação de *named arguments* e cálculo de Ancestral Comum Mínimo (LCA) em hierarquias de classes. |
 | `src/codegen.py` | Síntese de código C++20 estruturado, indentado e idiomático. |
-| `src/runtime/php_runtime.hpp` | Biblioteca *header-only* em C++20 fornecendo `PhpVar`, `Generator<K, V>` (`<coroutine>`), `Exception`, `AssertionError`, guarda RAII `Finally` e funções padrão do PHP. |
+| `src/runtime/php_runtime.hpp` | Biblioteca *header-only* em C++20 fornecendo `PhpVar`, `AssocArray<K, V>`, `Generator<K, V>` (`<coroutine>`), `Exception`, `AssertionError`, guarda RAII `Finally`, divisão `div` e funções padrão do PHP. |
 | `src/transpilador.py` | Interface CLI unificada com suporte a inspeção (`--tokens`, `--ast`), geração autossuficiente (`--embed-runtime`), compilação (`--compile`) e execução (`--run`). |
 
 ---
@@ -305,7 +305,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 ### 8.5 Resultado da Validação dos 15 Exemplos da 1ª Unidade + `src/teste.php`
-Todos os **43 testes automatizados** (léxicos, sintáticos, semânticos/codegen e integração end-to-end) foram aprovados com **100% de equivalência de saída** entre o interpretador oficial **PHP 8.3** e os executáveis nativos gerados em **C++20**:
+Todos os **49 testes automatizados** (25 unitários + 24 integração end-to-end) foram aprovados com **100% de equivalência de saída** entre o interpretador oficial **PHP 8.3** e os executáveis nativos gerados em **C++20**:
 
 | Módulo Validado | Transpilação | Compilação `g++ -std=c++20` | Saída C++20 vs PHP 8.3 |
 | :--- | :---: | :---: | :---: |

@@ -83,4 +83,4 @@ python3 src/transpilador.py src/teste.php build/teste.cpp --embed-runtime --run
 ```bash
 python3 -m unittest discover -s tests -v
 ```
-Todos os **43 testes** (léxico, sintático, semântico, codegen e execução E2E comparada ao interpretador PHP 8.3 para os 15 exemplos de `exemplos_origem/` e `src/teste.php`) passam integralmente.
+Todos os **49 testes** (léxico, sintático, semântico, codegen e execução E2E comparada ao interpretador PHP 8.3 para os 15 exemplos de `exemplos_origem/`, `src/teste.php` e casos extras de abrangência) passam integralmente.
