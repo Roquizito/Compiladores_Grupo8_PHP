@@ -71,6 +71,7 @@ from .ast_nodes import (
 GRAMMAR_PATH = Path(__file__).resolve().parent / "gramatica.lark"
 
 _PARSER_CACHE: Optional[Lark] = None
+_LEXER_PARSER_CACHE: Optional[Lark] = None
 
 
 def get_parser() -> Lark:
@@ -82,12 +83,19 @@ def get_parser() -> Lark:
     return _PARSER_CACHE
 
 
+def _get_lexer_parser() -> Lark:
+    """Retorna instância LALR(1) com keep_all_tokens=True para inspeção léxica completa."""
+    global _LEXER_PARSER_CACHE
+    if _LEXER_PARSER_CACHE is None:
+        grammar = GRAMMAR_PATH.read_text(encoding="utf-8")
+        _LEXER_PARSER_CACHE = Lark(grammar, parser="lalr", keep_all_tokens=True)
+    return _LEXER_PARSER_CACHE
+
+
 def lex_php(code: str) -> List[Token]:
-    """Executa apenas a análise léxica e retorna a sequência de tokens reconhecidos."""
-    parser = get_parser()
-    # Contextual lexer do LALR exige estado do parser; coletamos via árvore ou lexer básico
+    """Executa a análise léxica completa e retorna todos os tokens (incluindo palavras-chave e delimitadores)."""
     tokens: List[Token] = []
-    tree = parser.parse(code, start="start")
+    tree = _get_lexer_parser().parse(code)
     _collect_tokens(tree, tokens)
     return tokens
 

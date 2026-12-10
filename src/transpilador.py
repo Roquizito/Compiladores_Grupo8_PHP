@@ -1,144 +1,169 @@
+#!/usr/bin/env python3
+"""CLI principal do Transpilador PHP 8.2+ -> C++20 (Grupo 8 — UERN 2026.2).
+
+Uso:
+    python3 src/transpilador.py <arquivo_entrada.php> [arquivo_saida.cpp] [opções]
+
+Opções:
+    --tokens         Exibe os tokens gerados pela análise léxica
+    --ast            Exibe a Árvore Sintática Abstrata (AST) construída
+    --compile        Compila o arquivo C++20 gerado usando g++
+    --run            Compila e executa o binário nativo gerado
+    --embed-runtime  Embute php_runtime.hpp no arquivo C++ gerado (autossuficiente)
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
 import sys
-from lark import Lark, Transformer
+from pathlib import Path
+from typing import Optional
 
-class PhpParaCpp(Transformer):
-    def __init__(self):
-        super().__init__()
-        self.funcoes_cpp = []
-        # Pilha de escopos para saber se uma variável já foi declarada
-        self.escopos = [set()]
+# Permite executar tanto como `python3 src/transpilador.py` quanto como `python3 -m src.transpilador`
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
-    def _limpar_var(self, var_token):
-        return str(var_token).lstrip("$")
+from src.codegen import RUNTIME_HEADER_PATH, generate_cpp
+from src.parser import format_ast, lex_php, parse_php
+from src.semantic import analyze_program
 
-    def _registrar_var(self, nome):
-        escopo_atual = self.escopos[-1]
-        if nome not in escopo_atual:
-            escopo_atual.add(nome)
-            return True  # Primeira vez (precisa declarar tipo)
-        return False     # Já existe (apenas atribui)
 
-    # --- Literais e Variáveis ---
-    def lit_int(self, items):    return str(items[0])
-    def lit_float(self, items):  return str(items[0])
-    def lit_bool(self, items):   return str(items[0])
-    def lit_string(self, items): return f'"{str(items[0])[1:-1]}"'
-    def var_ref(self, items):    return self._limpar_var(items[0])
+def transpilar_codigo(codigo_php: str, embed_runtime: bool = False) -> str:
+    """Executa o pipeline completo (Léxico -> Sintático/AST -> Semântico -> C++20)."""
+    ast = parse_php(codigo_php)
+    sem = analyze_program(ast)
+    return generate_cpp(ast, sem, embed_runtime=embed_runtime)
 
-    # --- Expressões ---
-    def op_binaria(self, items):
-        esq, op, dir_ = items
-        mapa_ops = {"and": "&&", "or": "||"}
-        op_cpp = mapa_ops.get(str(op), str(op))
-        return f"({esq} {op_cpp} {dir_})"
 
-    def op_nao(self, items):
-        return f"(!{items[1]})"
+def transpilar(
+    arquivo_php: str | Path,
+    arquivo_cpp: str | Path,
+    *,
+    embed_runtime: bool = False,
+    show_tokens: bool = False,
+    show_ast: bool = False,
+) -> Path:
+    """Lê arquivo PHP, executa a transpilação completa e grava o arquivo C++20."""
+    src_path = Path(arquivo_php)
+    dst_path = Path(arquivo_cpp)
 
-    # --- Comandos ---
-    def atribuicao(self, items):
-        nome = self._limpar_var(items[0])
-        valor = items[1]
-        if self._registrar_var(nome):
-            # Se for string literal, declara como string; caso contrário, double
-            if str(valor).startswith('"'):
-                return f"string {nome} = {valor};"
-            return f"double {nome} = {valor};"
-        return f"{nome} = {valor};"
+    codigo_php = src_path.read_text(encoding="utf-8")
 
-    def entrada(self, items):
-        nome = self._limpar_var(items[0])
-        if self._registrar_var(nome):
-            return f"double {nome};\n    cin >> {nome};"
-        return f"cin >> {nome};"
+    if show_tokens:
+        tokens = lex_php(codigo_php)
+        print("=== ANÁLISE LÉXICA (TOKENS) ===")
+        for tok in tokens:
+            print(f"  L{tok.line}:C{tok.column:<4} {tok.type:<16} {tok.value!r}")
+        print()
 
-    def echo_cmd(self, items):
-        partes = " << ".join(items)
-        return f"cout << {partes} << endl;"
+    ast = parse_php(codigo_php)
+    if show_ast:
+        print("=== ANÁLISE SINTÁTICA (AST) ===")
+        print(format_ast(ast))
+        print()
 
-    def bloco(self, items):
-        linhas = "\n    ".join(str(cmd) for cmd in items if cmd)
-        return f"{{\n    {linhas}\n}}"
+    sem = analyze_program(ast)
+    codigo_cpp = generate_cpp(ast, sem, embed_runtime=embed_runtime)
 
-    def if_cmd(self, items):
-        cond, bloco_if, *restante = items
-        res = f"if ({cond}) {bloco_if}"
-        for parte in restante:
-            res += f" {parte}"
-        return res
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    dst_path.write_text(codigo_cpp, encoding="utf-8")
+    return dst_path
 
-    def elseif_part(self, items):
-        return f"else if ({items[0]}) {items[1]}"
 
-    def else_part(self, items):
-        return f"else {items[0]}"
+def compilar_cpp(
+    arquivo_cpp: str | Path,
+    binario_saida: Optional[str | Path] = None,
+    compiler: str = "g++",
+) -> Path:
+    """Compila o código C++20 gerado utilizando g++ com inclusão automática do runtime."""
+    cpp_path = Path(arquivo_cpp)
+    bin_path = Path(binario_saida) if binario_saida else cpp_path.with_suffix(".out")
+    runtime_dir = RUNTIME_HEADER_PATH.parent
 
-    def while_cmd(self, items):
-        return f"while ({items[0]}) {items[1]}"
-
-    def params(self, items):
-        nomes = [self._limpar_var(p) for p in items]
-        for n in nomes:
-            self.escopos[-1].add(n)
-        return ", ".join(f"double {n}" for n in nomes)
-
-    def func_decl(self, items):
-        nome_func = str(items[0])
-        if len(items) == 3:
-            parametros, corpo = items[1], items[2]
-        else:
-            parametros, corpo = "", items[1]
-
-        self.funcoes_cpp.append(f"double {nome_func}({parametros}) {corpo}")
-        return ""  # Não vai para dentro do main()
-
-    def args(self, items):
-        return ", ".join(items)
-
-    def func_call(self, items):
-        nome = str(items[0])
-        argumentos = items[1] if len(items) > 1 else ""
-        return f"{nome}({argumentos})"
-
-    def func_call_stmt(self, items):
-        return f"{items[0]};"
-
-    def return_cmd(self, items):
-        return f"return {items[0]};" if items else "return;"
-
-    def start(self, items):
-        comandos_main = "\n    ".join(str(c) for c in items if c)
-        funcoes = "\n\n".join(self.funcoes_cpp)
-
-        return (
-            "#include <iostream>\n"
-            "#include <string>\n"
-            "using namespace std;\n\n"
-            f"{funcoes}\n\n"
-            "int main() {\n"
-            f"    {comandos_main}\n"
-            "    return 0;\n"
-            "}\n"
+    cmd = [
+        compiler,
+        "-std=c++20",
+        "-O2",
+        "-I",
+        str(runtime_dir),
+        str(cpp_path),
+        "-o",
+        str(bin_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"Falha na compilação C++ ({compiler}):\n{res.stderr}"
         )
+    return bin_path
 
-def transpilar(arquivo_php, arquivo_cpp):
-    with open("gramatica.lark", "r", encoding="utf-8") as f:
-        gramatica = f.read()
 
-    with open(arquivo_php, "r", encoding="utf-8") as f:
-        codigo_php = f.read()
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Transpilador PHP 8.2+ para C++20 — Compiladores UERN 2026.2 (Grupo 8)"
+    )
+    parser.add_argument(
+        "entrada",
+        nargs="?",
+        default=str(Path(__file__).resolve().parent / "teste.php"),
+        help="Caminho do arquivo fonte PHP (.php)",
+    )
+    parser.add_argument(
+        "saida",
+        nargs="?",
+        default=None,
+        help="Caminho do arquivo destino C++ (.cpp)",
+    )
+    parser.add_argument(
+        "--tokens",
+        action="store_true",
+        help="Exibe os tokens produzidos pela análise léxica",
+    )
+    parser.add_argument(
+        "--ast",
+        action="store_true",
+        help="Exibe a Árvore Sintática Abstrata (AST)",
+    )
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        help="Compila o arquivo C++20 gerado com g++",
+    )
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Compila e executa o binário nativo gerado",
+    )
+    parser.add_argument(
+        "--embed-runtime",
+        action="store_true",
+        help="Embute php_runtime.hpp no .cpp gerado (sem necessidade de -I)",
+    )
 
-    parser = Lark(gramatica, parser="lalr")
-    arvore = parser.parse(codigo_php)
+    args = parser.parse_args(argv)
+    entrada = Path(args.entrada)
+    saida = Path(args.saida) if args.saida else entrada.with_suffix(".cpp")
 
-    codigo_cpp = PhpParaCpp().transform(arvore)
+    dst = transpilar(
+        entrada,
+        saida,
+        embed_runtime=args.embed_runtime,
+        show_tokens=args.tokens,
+        show_ast=args.ast,
+    )
+    print(f"Sucesso! Arquivo '{dst}' gerado.")
 
-    with open(arquivo_cpp, "w", encoding="utf-8") as f:
-        f.write(codigo_cpp)
+    if args.compile or args.run:
+        bin_path = compilar_cpp(dst)
+        print(f"Compilado com sucesso: '{bin_path}'")
+        if args.run:
+            exec_res = subprocess.run([str(bin_path)])
+            return exec_res.returncode
 
-    print(f"Sucesso! Arquivo '{arquivo_cpp}' gerado.")
+    return 0
+
 
 if __name__ == "__main__":
-    entrada = sys.argv[1] if len(sys.argv) > 1 else "teste.php"
-    saida = sys.argv[2] if len(sys.argv) > 2 else "saida.cpp"
-    transpilar(entrada, saida)
+    raise SystemExit(main())
