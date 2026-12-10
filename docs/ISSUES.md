@@ -11,7 +11,7 @@ Este documento registra as issues planejadas e executadas durante a finalizaçã
 | **#3** | Implementar AST tipada e Analisador Semântico (Tabela de Símbolos, Escopos e Tipos) | `ast`, `semantic`, `enhancement` | Concluída |
 | **#4** | Implementar biblioteca de runtime header-only em C++20 (`php_runtime.hpp`) | `runtime`, `c++20`, `enhancement` | Concluída |
 | **#5** | Implementar gerador de código C++20 idiomático e CLI completa do transpilador | `codegen`, `cli`, `enhancement` | Concluída |
-| **#6** | Implementar suíte de testes automatizados (léxico, sintático, semântico e E2E dos 15 exemplos) | `tests`, `qa` | Aberta |
+| **#6** | Implementar suíte de testes automatizados (léxico, sintático, semântico e E2E dos 15 exemplos) | `tests`, `qa` | Concluída |
 | **#7** | Elaborar documentação técnica completa (Especificação Léxica, Gramática EBNF e Relatório Final) | `docs`, `deliverable` | Aberta |
 
 ---
