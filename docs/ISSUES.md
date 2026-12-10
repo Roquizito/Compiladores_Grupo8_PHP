@@ -7,7 +7,7 @@ Este documento registra as issues planejadas e executadas durante a finalizaçã
 | ID | Título | Rótulos | Status |
 | :---: | :--- | :--- | :---: |
 | **#1** | Configurar ambiente, `.gitignore` e templates/registro de issues | `chore`, `docs` | Concluída |
-| **#2** | Expandir especificação léxica e gramática EBNF LALR(1) para PHP 8.2+ | `lexer`, `parser`, `enhancement` | Aberta |
+| **#2** | Expandir especificação léxica e gramática EBNF LALR(1) para PHP 8.2+ | `lexer`, `parser`, `enhancement` | Concluída |
 | **#3** | Implementar AST tipada e Analisador Semântico (Tabela de Símbolos, Escopos e Tipos) | `ast`, `semantic`, `enhancement` | Aberta |
 | **#4** | Implementar biblioteca de runtime header-only em C++20 (`php_runtime.hpp`) | `runtime`, `c++20`, `enhancement` | Aberta |
 | **#5** | Implementar gerador de código C++20 idiomático e CLI completa do transpilador | `codegen`, `cli`, `enhancement` | Aberta |

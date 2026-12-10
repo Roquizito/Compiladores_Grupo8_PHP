@@ -1,86 +1,235 @@
-start: "<?php" comando* "?>"
+// ============================================================================
+// Gramática EBNF LALR(1) — Transpilador PHP 8.2+ -> C++20
+// Compiladores e Paradigmas de Programação (UERN 2026.2) — Grupo 8
+// ============================================================================
 
-?comando: atribuicao
-        | entrada
+start: PHP_OPEN comando* PHP_CLOSE?
+
+// --- Comandos e Declarações ---
+?comando: declare_cmd
+        | const_decl
+        | static_decl
+        | global_decl
+        | func_decl
+        | class_decl
         | echo_cmd
         | if_cmd
+        | switch_cmd
         | while_cmd
-        | func_decl
-        | func_call_stmt
+        | do_while_cmd
+        | for_cmd
+        | foreach_cmd
+        | try_cmd
+        | throw_cmd
         | return_cmd
+        | yield_cmd
+        | break_cmd
+        | continue_cmd
+        | expr_stmt
+        | empty_stmt
 
-// 1. Declaração / Atribuição de variáveis
-atribuicao: VAR "=" expr ";"
+declare_cmd: "declare" "(" ID "=" expr ")" ";"
+const_decl: "const" ID "=" expr ";"
+static_decl: "static" VAR ("=" expr)? ";"
+global_decl: "global" VAR ("," VAR)* ";"
 
-// 2. Entrada padrão: $x = readline();
-entrada: VAR "=" "readline" "(" ")" ";"
+// Saída padrão
+echo_cmd: "echo" expr ("," expr)* ";"
 
-// 3. Saída padrão: echo "Texto " . $x;
-echo_cmd: "echo" expr ("." expr)* ";"
-
-// 4. Condicional: if / elseif / else
+// Condicionais
 if_cmd: "if" "(" expr ")" bloco elseif_part* else_part?
 elseif_part: "elseif" "(" expr ")" bloco
 else_part: "else" bloco
 
-// 5. Repetição: while
+switch_cmd: "switch" "(" expr ")" "{" switch_case* "}"
+switch_case: "case" expr ":" comando*   -> case_branch
+           | "default" ":" comando*     -> default_branch
+
+// Repetição
 while_cmd: "while" "(" expr ")" bloco
+do_while_cmd: "do" bloco "while" "(" expr ")" ";"
+for_cmd: "for" "(" expr? ";" expr? ";" expr? ")" bloco
+foreach_cmd: "foreach" "(" expr "as" foreach_target ")" bloco
+foreach_target: VAR DOUBLE_ARROW VAR    -> foreach_kv
+              | VAR                     -> foreach_val
 
-// 6. Funções e Retorno
-func_decl: "function" ID "(" params? ")" bloco
-params: VAR ("," VAR)*
-func_call_stmt: func_call ";"
-func_call: ID "(" args? ")"
-args: expr ("," expr)*
+// Exceções
+try_cmd: "try" bloco catch_clause* finally_clause?
+catch_clause: "catch" "(" ID VAR ")" bloco
+finally_clause: "finally" bloco
+throw_cmd: "throw" expr ";"
+
+// Fluxo e Corrotinas
 return_cmd: "return" expr? ";"
+yield_cmd: "yield" expr DOUBLE_ARROW expr ";" -> yield_kv
+         | "yield" expr ";"                   -> yield_val
+         | "yield" ";"                        -> yield_empty
+break_cmd: "break" ";"
+continue_cmd: "continue" ";"
 
+// Declaração de Funções
+func_decl: "function" ID "(" param_list? ")" return_type? bloco
+param_list: param ("," param)* ","?
+param: VISIBILITY? type_hint? AMP? VAR ("=" expr)?
+type_hint: ID
+return_type: ":" type_hint
+
+// Programação Orientada a Objetos
+class_decl: ABSTRACT? "class" ID ("extends" ID)? "{" class_member* "}"
+?class_member: abstract_method
+             | method_decl
+             | prop_decl
+abstract_method: ABSTRACT VISIBILITY "function" ID "(" param_list? ")" return_type? ";"
+method_decl: VISIBILITY? "function" ID "(" param_list? ")" return_type? bloco
+prop_decl: VISIBILITY type_hint? VAR ("=" expr)? ";"
+
+// Bloco e Expressão como Comando
 bloco: "{" comando* "}"
+expr_stmt: expr ";"
+empty_stmt: ";"
 
-// --- EXPRESSÕES (Ordem de Precedência: menor para maior) ---
-?expr: expr_ou
+// ============================================================================
+// EXPRESSÕES (Ordem de Precedência: menor para maior)
+// ============================================================================
+?expr: expr_low_or
 
-?expr_ou: expr_e
-        | expr_ou OP_OU expr_e     -> op_binaria
+?expr_low_or: expr_low_and
+            | expr_low_or KW_OR expr_low_and        -> op_binaria
 
-?expr_e: expr_nao
-       | expr_e OP_E expr_nao      -> op_binaria
+?expr_low_and: expr_assign
+             | expr_low_and KW_AND expr_assign      -> op_binaria
 
-?expr_nao: OP_NAO expr_nao          -> op_nao
-         | expr_rel
+?expr_assign: expr_ternary
+            | expr_ternary ASSIGN_OP expr_assign    -> assign_expr
+            | arrow_func
 
-?expr_rel: expr_soma
-         | expr_rel OP_REL expr_soma -> op_binaria
+?expr_ternary: expr_or
+             | expr_or "?" expr ":" expr_ternary    -> ternary_expr
 
-?expr_soma: expr_mult
-          | expr_soma OP_SOMA expr_mult -> op_binaria
+?expr_or: expr_and
+        | expr_or OP_OR expr_and                    -> op_binaria
 
-?expr_mult: atomo
-          | expr_mult OP_MULT atomo -> op_binaria
+?expr_and: expr_eq
+         | expr_and OP_AND expr_eq                  -> op_binaria
 
-?atomo: INT           -> lit_int
-      | FLOAT         -> lit_float
-      | STRING        -> lit_string
-      | BOOL          -> lit_bool
-      | VAR           -> var_ref
-      | func_call
+?expr_eq: expr_rel
+        | expr_eq OP_EQ expr_rel                    -> op_binaria
+
+?expr_rel: expr_concat
+         | expr_rel OP_REL expr_concat              -> op_binaria
+
+?expr_concat: expr_add
+            | expr_concat OP_CONCAT expr_add        -> op_binaria
+
+?expr_add: expr_mul
+         | expr_add OP_ADD expr_mul                 -> op_binaria
+
+?expr_mul: expr_unary
+         | expr_mul OP_MUL expr_unary               -> op_binaria
+
+?expr_unary: OP_UNARY expr_unary                    -> op_unaria
+           | OP_ADD expr_unary                      -> op_unaria
+           | INC_DEC expr_unary                     -> pre_inc_dec
+           | expr_postfix
+
+?expr_postfix: atomo
+             | expr_postfix "(" call_args? ")"           -> call_expr
+             | expr_postfix ARROW ID                     -> prop_access
+             | expr_postfix "[" expr "]"                 -> index_access
+             | expr_postfix INC_DEC                      -> post_inc_dec
+
+// Argumentos de chamada (posicionais, nomeados ou first-class callable '...')
+?call_args: ELLIPSIS                                -> first_class_callable
+          | arg_list
+arg_list: arg ("," arg)* ","?
+?arg: NAMED_ARG_KEY expr                            -> named_arg
+    | expr                                          -> pos_arg
+
+// Expressões Primárias / Átomos
+?atomo: INT                                         -> lit_int
+      | FLOAT                                       -> lit_float
+      | DQ_STRING                                   -> lit_dq_string
+      | SQ_STRING                                   -> lit_sq_string
+      | BOOL                                        -> lit_bool
+      | NULL                                        -> lit_null
+      | VAR                                         -> var_ref
+      | ID                                          -> id_ref
+      | array_lit
+      | match_expr
+      | closure_expr
+      | new_expr
       | "(" expr ")"
 
-// --- TOKENS (Análise Léxica com prioridades definidas) ---
-OP_OU.2: "||" | "or"
-OP_E.2: "&&" | "and"
-OP_NAO: "!"
-OP_REL: "==" | "!=" | "<=" | ">=" | "<" | ">"
-OP_SOMA: "+" | "-"
-OP_MULT: "*" | "/"
+// Literais de Array
+array_lit: "[" array_items? "]"
+array_items: array_item ("," array_item)* ","?
+?array_item: expr DOUBLE_ARROW expr                 -> array_kv
+           | expr                                   -> array_val
 
-BOOL.2: "true" | "false"
-FLOAT: /\d+\.\d+/
+// Expressão Match (Guarded Commands — PHP 8+)
+match_expr: "match" "(" expr ")" "{" match_arms? "}"
+match_arms: match_arm ("," match_arm)* ","?
+?match_arm: "default" DOUBLE_ARROW expr             -> match_default
+          | match_conds DOUBLE_ARROW expr           -> match_case
+match_conds: expr ("," expr)*
+
+// Arrow Functions e Closures
+arrow_func: "fn" "(" param_list? ")" return_type? DOUBLE_ARROW expr_assign
+closure_expr: "function" "(" param_list? ")" use_clause? return_type? bloco
+use_clause: "use" "(" use_var ("," use_var)* ")"
+use_var: AMP VAR                                    -> use_ref
+       | VAR                                        -> use_val
+
+// Instanciação de Objetos
+new_expr: "new" ID "(" call_args? ")"
+
+// ============================================================================
+// ESPECIFICAÇÃO LÉXICA (TOKENS E PRIORIDADES)
+// ============================================================================
+
+// Delimitadores PHP
+PHP_OPEN: "<?php"
+PHP_CLOSE: "?>"
+
+// Palavras-chave com semântica de operador ou modificador
+ABSTRACT.2: /\babstract\b/
+VISIBILITY.2: /\b(?:public|protected|private)\b/
+KW_OR.2: /\bor\b/
+KW_AND.2: /\band\b/
+BOOL.2: /\b(?:true|false)\b/
+NULL.2: /\bnull\b/
+
+// Chave de argumento nomeado (ex.: emitirAvisos: false) — evita conflito LALR(1) com ternário
+NAMED_ARG_KEY.3: /[a-zA-Z_][a-zA-Z0-9_]*:(?!:)/
+
+// Operadores (multi-caractere com prioridade mais alta)
+ELLIPSIS.3: "..."
+DOUBLE_ARROW.3: "=>"
+ARROW.3: "->"
+INC_DEC.3: "++" | "--"
+OP_EQ.3: "===" | "!==" | "==" | "!="
+OP_REL.2: "<=" | ">=" | "<" | ">"
+OP_OR.2: "||"
+OP_AND.2: "&&"
+ASSIGN_OP.2: "+=" | "-=" | "*=" | "/=" | "%=" | ".=" | "="
+OP_CONCAT: "."
+OP_ADD: "+" | "-"
+OP_MUL: "*" | "/" | "%"
+OP_UNARY: "!"
+AMP: "&"
+
+// Literais
+FLOAT.2: /\d+\.\d+/
 INT: /\d+/
-STRING: /"[^"]*"|'[^']*'/
+DQ_STRING: /"(?:\\.|[^"\\])*"/
+SQ_STRING: /'(?:\\.|[^'\\])*'/
+
+// Identificadores
 VAR: /\$[a-zA-Z_][a-zA-Z0-9_]*/
 ID: /[a-zA-Z_][a-zA-Z0-9_]*/
 
-COMMENT: /\/\/[^\n]*/ | /\/\*[\s\S]*?\*\//
+// Comentários e Espaços em Branco (ignorados pelo parser)
+COMMENT: /\/\/[^\n]*/ | /#[^\n]*/ | /\/\*[\s\S]*?\*\//
 %import common.WS
 %ignore WS
 %ignore COMMENT
