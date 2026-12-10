@@ -48,7 +48,10 @@ switch_case: "case" expr ":" comando*   -> case_branch
 // Repetição
 while_cmd: "while" "(" expr ")" bloco
 do_while_cmd: "do" bloco "while" "(" expr ")" ";"
-for_cmd: "for" "(" expr? ";" expr? ";" expr? ")" bloco
+for_cmd: "for" "(" for_init ";" for_cond ";" for_update ")" bloco
+for_init: expr?
+for_cond: expr?
+for_update: expr?
 foreach_cmd: "foreach" "(" expr "as" foreach_target ")" bloco
 foreach_target: VAR DOUBLE_ARROW VAR    -> foreach_kv
               | VAR                     -> foreach_val
