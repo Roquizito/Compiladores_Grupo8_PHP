@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+
+# C++ build artifacts & generated outputs
+*.out
+*.exe
+*.o
+saida.cpp
+build/
+dist/
+out/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
