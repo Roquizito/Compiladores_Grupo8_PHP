@@ -245,6 +245,67 @@ class TestEndToEndTranspilacao(unittest.TestCase):
         out = self._executar_snippet_e_comparar(code, embed_runtime=True)
         self.assertEqual(out, "dobro=42\n")
 
+    def test_extra_divisao_float_e_phpvar_misto_e_abs(self) -> None:
+        code = """<?php
+        $a = 5;
+        $b = 2;
+        echo "div=" . ($a / $b) . "\\n";
+        $x = readline();
+        echo "soma=" . ($x + 1) . ",sub=" . (10 - $x) . ",eq=" . ($x == 5 ? "sim" : "nao") . "\\n";
+        echo "abs=" . abs(-5) . "," . abs(-3.5) . "\\n";
+        """
+        self._executar_snippet_e_comparar(code, stdin_text="5\n")
+
+    def test_extra_escopo_if_else_e_switch_string(self) -> None:
+        code = """<?php
+        $flag = true;
+        if ($flag) {
+            $res = 10;
+        } else {
+            $res = 20;
+        }
+        echo "res=" . $res . "\\n";
+
+        $cmd = "run";
+        switch ($cmd) {
+            case "start":
+            case "run":
+                echo "executando\\n";
+                break;
+            default:
+                echo "desconhecido\\n";
+        }
+        """
+        self._executar_snippet_e_comparar(code)
+
+    def test_extra_array_associativo_named_args_poo_e_yield_auto_key(self) -> None:
+        code = """<?php
+        $mapa = ["a" => 1, "b" => 2];
+        $mapa["c"] = 3;
+        foreach ($mapa as $k => $v) {
+            echo $k . "=" . $v . ";";
+        }
+        echo "n=" . count($mapa) . "\\n";
+
+        class Ponto {
+            public function __construct(public int $x, public int $y = 5) {}
+            public function calc(int $a, int $b = 10): int { return $a * 100 + $b; }
+        }
+        $p = new Ponto(y: 9, x: 1);
+        echo $p->x . "," . $p->y . "," . $p->calc(b: 3, a: 2) . "\\n";
+
+        function seq(): Generator {
+            yield "um";
+            yield "dois";
+        }
+        $g = seq();
+        while ($g->valid()) {
+            echo $g->key() . ":" . $g->current() . "\\n";
+            $g->next();
+        }
+        """
+        self._executar_snippet_e_comparar(code)
+
 
 if __name__ == "__main__":
     unittest.main()

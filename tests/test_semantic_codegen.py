@@ -114,6 +114,36 @@ class TestSemanticAndCodegen(unittest.TestCase):
         self.assertIn("namespace php_rt", cpp)
         self.assertNotIn('#include "php_runtime.hpp"', cpp)
 
+    def test_named_args_em_construtor_e_metodo(self) -> None:
+        code = """<?php
+        class Config {
+            public function __construct(public int $a, public int $b = 5) {}
+            public function somar(int $x, int $y = 10): int { return $x + $y; }
+        }
+        $c = new Config(b: 9, a: 1);
+        echo $c->somar(y: 3, x: 2);
+        """
+        cpp = transpilar_codigo(code)
+        self.assertIn("std::make_shared<Config>(1, 9)", cpp)
+        self.assertIn("c->somar(2, 3)", cpp)
+
+    def test_yield_sem_chave_gera_auto_incremento(self) -> None:
+        code = """<?php
+        function letras(): Generator {
+            yield "a";
+            yield "b";
+        }
+        """
+        cpp = transpilar_codigo(code)
+        self.assertIn("int __yield_auto_key = 0;", cpp)
+        self.assertIn("co_yield std::make_pair(__yield_auto_key++, std::string(\"a\"));", cpp)
+
+    def test_divisao_usa_php_rt_div_e_abs_mapeado(self) -> None:
+        code = "<?php echo (5 / 2) + abs(-3);"
+        cpp = transpilar_codigo(code)
+        self.assertIn("php_rt::div(5, 2)", cpp)
+        self.assertIn("php_rt::abs((-3))", cpp)
+
 
 if __name__ == "__main__":
     unittest.main()
