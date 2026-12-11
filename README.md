@@ -22,7 +22,7 @@
 
 Este projeto implementa um **transpilador completo de PHP 8.2+ para C++20** utilizando abordagem ascendente **LALR(1) livre de conflitos** (via `lark`), acompanhado de construção de **AST tipada**, **Analisador Semântico** (tabela de símbolos, inferência de tipos, resolução de parâmetros nomeados, análise de escape para *closures* e LCA para polimorfismo), **Gerador de Código C++20 idiomático** e uma **biblioteca de runtime *header-only*** (`php_runtime.hpp`) com suporte inclusive a corrotinas nativas C++20 (`<coroutine>`).
 
-* **Relatório Técnico Completo (Justificativa, Tokens, Gramática EBNF e Mapeamento Semântico):** [`docs/DOCUMENTACAO_TRANSPILADOR.md`](docs/DOCUMENTACAO_TRANSPILADOR.md) [`docs/Relatório Técnico - Projeto Final_ Transpilador PHP para C++.md`] (docs/Relatório Técnico - Projeto Final_ Transpilador PHP para C++.md)
+* **Relatório Técnico Completo (Justificativa, Tokens, Gramática EBNF e Mapeamento Semântico):** [`docs/DOCUMENTACAO_TRANSPILADOR.md`](docs/DOCUMENTACAO_TRANSPILADOR.md)
 * **Registro de Issues e Rastreabilidade de Commits:** [`docs/ISSUES.md`](docs/ISSUES.md)
 * **Documentação dos Exemplos Originais em PHP:** [`exemplos_origem/README.md`](exemplos_origem/README.md)
 
